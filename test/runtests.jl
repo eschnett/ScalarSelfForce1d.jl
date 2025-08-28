@@ -34,7 +34,7 @@ const S = ScalarSelfForce1d
 end
 
 @testset "Scalar field" begin
-    N = 11
+    N = 101
     state = S.init(N)
     @show state
 
