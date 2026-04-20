@@ -246,8 +246,11 @@ struct Temps{T}
     tmp_phifdot::Vector{T}
     dz_phip1::Vector{T}
     dzdot_phip1::Vector{T}
+    dzdot_phipdot1::Vector{T}
 end
-Temps{T}(params::Params{T}) where {T} = Temps{T}(zeros(T, params.N), zeros(T, params.N), zeros(T, params.N), zeros(T, params.N))
+function Temps{T}(params::Params{T}) where {T}
+    Temps{T}(zeros(T, params.N), zeros(T, params.N), zeros(T, params.N), zeros(T, params.N), zeros(T, params.N))
+end
 
 function output(filename::AbstractString, params::Params{T}, state::State{T}) where {T}
     println("Writing file $(filename)...")
@@ -312,7 +315,8 @@ end
 potential(P, t, x) = (2pi/P)^2 * x^2/2
 #GOOD potential(t, x) = (2pi/P)^2 * x * A * sinpi(2 * t / P)
 #GOOD potential(t, x) = 2 * t / P < 1/2 ? (2pi/P)^2 * x * A * sinpi(2 * t / P) : 0
-dpotential(P, t, x) = ForwardDiff.derivative(x -> potential(P, t, x), x)
+# dpotential(P, t, x) = ForwardDiff.derivative(x -> potential(P, t, x), x)
+dpotential(P, t, x) = (2pi/P)^2 * x
 
 @inline phip0(Q, y) = Q * abs(y)/2
 @inline phipdot0(Q, y) = 0.0
@@ -325,14 +329,14 @@ dpotential(P, t, x) = ForwardDiff.derivative(x -> potential(P, t, x), x)
 end
 # @inline dz_phip(Q, z, zdot, x) = ForwardDiff.derivative(z -> phip(Q, z, zdot, x), z)
 # @inline dzdot_phip(Q, z, zdot, x) = ForwardDiff.derivative(zdot -> phip(Q, z, zdot, x), zdot)
-@inline dz_phip(Q, z, zdot, x) = -Q/2 * sign(x-z)
+@inline dz_phip(Q, z, zdot, x) = -Q/2 * sign(x - z)
 @inline dzdot_phip(Q, z, zdot, x) = zero(x)
 
-@inline phipdot(Q, z, zdot, x) = -Q/2 * zdot * sign(x-z)
+@inline phipdot(Q, z, zdot, x) = -Q/2 * zdot * sign(x - z)
 # @inline dz_phipdot(Q, z, zdot, x) = ForwardDiff.derivative(z -> phipdot(Q, z, zdot, x), z)
 # @inline dzdot_phipdot(Q, z, zdot, x) = ForwardDiff.derivative(zdot -> phipdot(Q, z, zdot, x), zdot)
-@inline dz_phipdot(Q, z, zdot, x) = NaN
-@inline dzdot_phipdot(Q, z, zdot, x) = -Q/2 * sign(x-z)
+@inline dz_phipdot(Q, z, zdot, x) = NaN # Dirac delta   # unused
+@inline dzdot_phipdot(Q, z, zdot, x) = -Q/2 * sign(x - z)
 
 export phip
 function phip(params::Params, state::State, x)
@@ -341,20 +345,24 @@ function phip(params::Params, state::State, x)
     return phip(params.Q, state.z, zdot, x)
 end
 
-# const A::T = 1/200
-# const A::T = P/10
+export phipdot
+function phipdot(params::Params, state::State, x)
+    z = state.z
+    zdot = state.zdot
+    return phipdot(params.Q, state.z, zdot, x)
+end
 
 function init!(params::Params{T}, state::State{T}) where {T}
     P = params.P
     A = params.A
     L = params.L
     state.t = 0
-    # state.z = A
-    # state.zdot = 0
-    state.z = 0
-    state.zdot = 2pi / P * A
+    state.z = A
+    state.zdot = 0
+    # state.z = 0
+    # state.zdot = 2pi / P * A
     state.phif .= 0
-    # phif = [chebproj(x -> sinpi(4*x), n, -L, +L) for n in ns]
+    # phif .= [chebproj(x -> sinpi(4*x), n, -L, +L) for n in ns]
     state.phifdot .= 0
     return state
 end
@@ -365,12 +373,12 @@ function analytic!(state::State{T}, params::Params{T}, t::T) where {T}
     P = params.P
     A = params.A
     L = params.L
-    # state.z = A * cospi(2 * t / P)
-    # state.zdot = -2pi / P * A * sinpi(2 * t / P)
-    state.z = A * sinpi(2 * t / P)
-    state.zdot = 2pi / P * A * cospi(2 * t / P)
+    state.z = A * cospi(2 * t / P)
+    state.zdot = -2pi / P * A * sinpi(2 * t / P)
+    # state.z = A * sinpi(2 * t / P)
+    # state.zdot = 2pi / P * A * cospi(2 * t / P)
     state.phif .= 0
-    # phif = [chebproj(x -> sinpi(4*x), n, -L, +L) for n in ns]
+    # phif .= [chebproj(x -> sinpi(4*x), n, -L, +L) for n in ns]
     state.phifdot .= 0
     return state
 end
@@ -382,8 +390,10 @@ function liénard_wiechert(params::Params{T}, t0::T, x0::T) where {T}
     A = params.A
     L = params.L
 
-    z(t) = A * sinpi(2 * t / P)
-    zdot(t) = 2pi / P * A * cospi(2 * t / P)
+    z(t) = A * cospi(2 * t / P)
+    zdot(t) = -2pi / P * A * sinpi(2 * t / P)
+    # z(t) = A * sinpi(2 * t / P)
+    # zdot(t) = 2pi / P * A * cospi(2 * t / P)
 
     # We are sending a null ray backwards in time.
     # x(t) is the x-position of the null ray at time t:
@@ -427,6 +437,7 @@ function rhs_particle!(rhs::State{T}, params::Params{T}, state::State{T}) where 
 
     dtz = zdot
     #TODO dtzdot = - Q/(gamma^4*M) * gamma^2 * (zdot^2 * dot_phif + (grad_phif + grad_pot))
+    #TODO dtzdot = - Q/M * (grad_pot + grad_phif)
     dtzdot = - Q/M * (grad_pot + grad_phif)
 
     rhs.z = dtz
@@ -459,6 +470,7 @@ function rhs_field!(rhs::State{T}, params::Params{T}, state::State{T}, temps::Te
     dtphifdot = temps.tmp_phifdot
     dz_phip1 = temps.dz_phip1
     dzdot_phip1 = temps.dzdot_phip1
+    dzdot_phipdot1 = temps.dzdot_phipdot1
 
     copy!(dtphif, phifdot)
     mul!(dtphifdot, D2(N), phif)
@@ -469,12 +481,22 @@ function rhs_field!(rhs::State{T}, params::Params{T}, state::State{T}, temps::Te
         # Why is the first term `dz_phipdot1 * dtz` zero?
         dtphipdot = dz_phipdot1 * dtz + dzdot_phipdot1 * dtzdot
         dtphifdot .-= dtphipdot
-    else
+    elseif false
         # We expand the particle field into its modes to filter it
         sineexpand!(x -> dz_phip(Q, z, zdot, x), dz_phip1, -L, +L, z)
         sineexpand!(x -> dzdot_phip(Q, z, zdot, x), dzdot_phip1, -L, +L, z)
         for n in 1:N
             dtphif[n] -= dz_phip1[n] * dtz + dzdot_phip1[n] * dtzdot
+        end
+    else
+        # We expand the particle field into its modes to filter it
+        #zero sineexpand!(x -> dzdot_phip(Q, z, zdot, x), dzdot_phip1, -L, +L, z)
+        sineexpand!(x -> dzdot_phipdot(Q, z, zdot, x), dzdot_phipdot1, -L, +L, z)
+        for n in 1:N
+            # dtphif[n]    -= dzdot_phip1[n]    * dtz + dzdot_phip1[n]    * dtzdot
+            # dtphifdot[n] -= dzdot_phipdot1[n] * dtz + dzdot_phipdot1[n] * dtzdot
+            #zero dtphif[n] -= dzdot_phip1[n] * dtzdot
+            dtphifdot[n] -= dzdot_phipdot1[n] * dtzdot
         end
     end
 
@@ -633,152 +655,151 @@ function evolve(params::Params{T}) where {T}
 
     output("ssf1d-P$(P)-A$(A)-N$(N).h5", params, t -> v2s(params, sol(t), t), t0:dt:t1)
 
-if false
+    if false
+        column_labels = ["t", "z", "zdot"]
+        data = [
+            let
+                state = v2s(params, sol(t), t)
+                z = state.z
+                zdot = state.zdot
+                (t, z, zdot)
+            end for t in LinRange(t0, t1, 101)
+        ]
+        data = [data[i][j] for i in 1:length(data), j in 1:length(data[1])]
+        pretty_table((@view data[begin:2:end, :]); alignment=:l, column_labels=column_labels)
 
-    column_labels = ["t", "z", "zdot"]
-    data = [
-        let
-            state = v2s(params, sol(t), t)
-            z = state.z
-            zdot = state.zdot
-            (t, z, zdot)
-        end for t in LinRange(t0, t1, 101)
-    ]
-    data = [data[i][j] for i in 1:length(data), j in 1:length(data[1])]
-    pretty_table((@view data[begin:2:end, :]); alignment=:l, column_labels=column_labels)
+        fig = Figure(; size=(800, 500))
 
-    fig = Figure(; size=(800, 500))
+        ax = Axis(fig[1, 1]; aspect=2L/(t1-t0), title="Particle position", xlabel=L"z", ylabel=L"t")
+        xlims!(ax, -L/10, +L/10)
+        ylims!(ax, t0, t1)
+        lines!(ax, [analytic(params, t).z for t in LinRange(t0, t1, 101)], (@view data[:, 1]))
+        lines!(ax, (@view data[:, 2]), (@view data[:, 1]))
+        # println("Particle position at t=$(t1): z=$(data[end,2])")
 
-    ax = Axis(fig[1, 1]; aspect=2L/(t1-t0), title="Particle position", xlabel=L"z", ylabel=L"t")
-    xlims!(ax, -L/10, +L/10)
-    ylims!(ax, t0, t1)
-    lines!(ax, [analytic(params, t).z for t in LinRange(t0, t1, 101)], (@view data[:, 1]))
-    lines!(ax, (@view data[:, 2]), (@view data[:, 1]))
-    # println("Particle position at t=$(t1): z=$(data[end,2])")
+        ax = Axis(fig[1, 2]; aspect=2L/(t1-t0), title="Particle velocity", xlabel=L"ż", ylabel=L"t")
+        xlims!(ax, -L, +L)
+        ylims!(ax, t0, t1)
+        lines!(ax, [analytic(params, t).zdot for t in LinRange(t0, t1, 101)], (@view data[:, 1]))
+        lines!(ax, (@view data[:, 3]), (@view data[:, 1]))
+        # println("Particle velocity at t=$(t1): zdot=$(data[end,3])")
 
-    ax = Axis(fig[1, 2]; aspect=2L/(t1-t0), title="Particle velocity", xlabel=L"ż", ylabel=L"t")
-    xlims!(ax, -L, +L)
-    ylims!(ax, t0, t1)
-    lines!(ax, [analytic(params, t).zdot for t in LinRange(t0, t1, 101)], (@view data[:, 1]))
-    lines!(ax, (@view data[:, 3]), (@view data[:, 1]))
-    # println("Particle velocity at t=$(t1): zdot=$(data[end,3])")
+        ax = Axis(fig[2, 1]; title="Scalar field t=$(t1)", xlabel=L"z", ylabel=L"\phi")
+        xlims!(ax, -L, +L)
+        ylims!(ax, -0.01, +0.01)
+        Nplot = 800
+        xs = LinRange(-L, +L, Nplot)
+        phit = let
+            sol0 = v2s(params, sol(t0), t0)
+            phif0 = [sineeval(sol0.phif, x) for x in xs]
+            # phip0 = [phip(Q, sol0.z, sol0.zdot, x) for x in xs]
+            cphip0 = sineexpand(x -> phip(Q, sol0.z, sol0.zdot, x), N, -L, +L, sol0.z)
+            phip0 = [sineeval(cphip0, x) for x in xs]
+            phi0 = phif0 + phip0
 
-    ax = Axis(fig[2, 1]; title="Scalar field t=$(t1)", xlabel=L"z", ylabel=L"\phi")
-    xlims!(ax, -L, +L)
-    ylims!(ax, -0.01, +0.01)
-    Nplot = 800
-    xs = LinRange(-L, +L, Nplot)
-    phit = let
+            solt = v2s(params, sol(t1), t1)
+            phift = [sineeval(solt.phif, x) for x in xs]
+            # phipt = [phip(Q, solt.z, solt.zdot, x) for x in xs]
+            cphipt = sineexpand(x -> phip(Q, solt.z, solt.zdot, x), N, -L, +L)
+            phipt = [sineeval(cphipt, x) for x in xs]
+            phit = phift + (phipt - phi0)
+            phit
+        end
+        lines!(ax, xs, phit)
+        #TODO lines!(ax, [analytic(params, t).zdot for t in LinRange(t0, t1, 101)], (@view data[:, 1]))
+
+        # rowsize!(fig.layout, 1, Aspect(1, (t1-t0) / 2L))
+        display(fig)
+
+        # fig = Figure(; size=(800, 500))
+        # Nplot = 800
+        # xs = LinRange(-L, +L, Nplot)
+        # ax = Axis(fig[1, 1]; title=L"ϕ", xlabel=L"x", ylabel=L"ϕ")
+        # xlims!(ax, -L, +L)
+        # # ylims!(ax, t0, t1)
+        # sol0 = v2s(params, sol(t0), t0)
+        # phif0 = [sineeval(sol0.phif, x) for x in xs]
+        # # phip0 = [phip(Q, sol0.z, sol0.zdot, x) for x in xs]
+        # cphip0 = sineexpand(x -> phip(Q, sol0.z, sol0.zdot, x), N, -L, +L, sol0.z)
+        # phip0 = [sineeval(cphip0, x) for x in xs]
+        # phi0 = phif0 + phip0
+        # for t in range(t0, t1; length=5)
+        #     solt = v2s(params, sol(t), t)
+        #     phift = [sineeval(solt.phif, x) for x in xs]
+        #     # phipt = [phip(Q, solt.z, solt.zdot, x) for x in xs]
+        #     cphipt = sineexpand(x -> phip(Q, solt.z, solt.zdot, x), N, -L, +L)
+        #     phipt = [sineeval(cphipt, x) for x in xs]
+        #     phit = phift + (phipt - phi0)
+        #     lines!(ax, xs, phit; label=L"t=%$t")
+        # end
+        # fig[1, 2] = Legend(fig, ax)
+        # display(fig)
+
+        fig = Figure(; size=(800, 500))
+        Nplot = 800
+        xs = LinRange(-L, +L, Nplot)
+        ts = range(t0, t1; length=500)
+        ax = Axis(fig[1, 1]; title=L"ϕ", xlabel=L"x", ylabel=L"t")
+        xlims!(ax, -L, +L)
+        ylims!(ax, t0, t1)
         sol0 = v2s(params, sol(t0), t0)
         phif0 = [sineeval(sol0.phif, x) for x in xs]
         # phip0 = [phip(Q, sol0.z, sol0.zdot, x) for x in xs]
         cphip0 = sineexpand(x -> phip(Q, sol0.z, sol0.zdot, x), N, -L, +L, sol0.z)
         phip0 = [sineeval(cphip0, x) for x in xs]
         phi0 = phif0 + phip0
-
-        solt = v2s(params, sol(t1), t1)
-        phift = [sineeval(solt.phif, x) for x in xs]
-        # phipt = [phip(Q, solt.z, solt.zdot, x) for x in xs]
-        cphipt = sineexpand(x -> phip(Q, solt.z, solt.zdot, x), N, -L, +L)
-        phipt = [sineeval(cphipt, x) for x in xs]
-        phit = phift + (phipt - phi0)
-        phit
-    end
-    lines!(ax, xs, phit)
-    #TODO lines!(ax, [analytic(params, t).zdot for t in LinRange(t0, t1, 101)], (@view data[:, 1]))
-
-    # rowsize!(fig.layout, 1, Aspect(1, (t1-t0) / 2L))
-    display(fig)
-
-    # fig = Figure(; size=(800, 500))
-    # Nplot = 800
-    # xs = LinRange(-L, +L, Nplot)
-    # ax = Axis(fig[1, 1]; title=L"ϕ", xlabel=L"x", ylabel=L"ϕ")
-    # xlims!(ax, -L, +L)
-    # # ylims!(ax, t0, t1)
-    # sol0 = v2s(params, sol(t0), t0)
-    # phif0 = [sineeval(sol0.phif, x) for x in xs]
-    # # phip0 = [phip(Q, sol0.z, sol0.zdot, x) for x in xs]
-    # cphip0 = sineexpand(x -> phip(Q, sol0.z, sol0.zdot, x), N, -L, +L, sol0.z)
-    # phip0 = [sineeval(cphip0, x) for x in xs]
-    # phi0 = phif0 + phip0
-    # for t in range(t0, t1; length=5)
-    #     solt = v2s(params, sol(t), t)
-    #     phift = [sineeval(solt.phif, x) for x in xs]
-    #     # phipt = [phip(Q, solt.z, solt.zdot, x) for x in xs]
-    #     cphipt = sineexpand(x -> phip(Q, solt.z, solt.zdot, x), N, -L, +L)
-    #     phipt = [sineeval(cphipt, x) for x in xs]
-    #     phit = phift + (phipt - phi0)
-    #     lines!(ax, xs, phit; label=L"t=%$t")
-    # end
-    # fig[1, 2] = Legend(fig, ax)
-    # display(fig)
-
-    fig = Figure(; size=(800, 500))
-    Nplot = 800
-    xs = LinRange(-L, +L, Nplot)
-    ts = range(t0, t1; length=500)
-    ax = Axis(fig[1, 1]; title=L"ϕ", xlabel=L"x", ylabel=L"t")
-    xlims!(ax, -L, +L)
-    ylims!(ax, t0, t1)
-    sol0 = v2s(params, sol(t0), t0)
-    phif0 = [sineeval(sol0.phif, x) for x in xs]
-    # phip0 = [phip(Q, sol0.z, sol0.zdot, x) for x in xs]
-    cphip0 = sineexpand(x -> phip(Q, sol0.z, sol0.zdot, x), N, -L, +L, sol0.z)
-    phip0 = [sineeval(cphip0, x) for x in xs]
-    phi0 = phif0 + phip0
-    phi = Array{Float64}(undef, Nplot, length(ts))
-    for (j, t) in enumerate(ts)
-        solt = v2s(params, sol(t), t)
-        phift = [sineeval(solt.phif, x) for x in xs]
-        # phipt = [phip(Q, solt.z, solt.zdot, x) for x in xs]
-        cphipt = sineexpand(x -> phip(Q, solt.z, solt.zdot, x), N, -L, +L)
-        phipt = [sineeval(cphipt, x) for x in xs]
-        phit = phift + (phipt - phi0)
-        for (i, x) in enumerate(xs)
-            phi[i, j] = phit[i]
+        phi = Array{Float64}(undef, Nplot, length(ts))
+        for (j, t) in enumerate(ts)
+            solt = v2s(params, sol(t), t)
+            phift = [sineeval(solt.phif, x) for x in xs]
+            # phipt = [phip(Q, solt.z, solt.zdot, x) for x in xs]
+            cphipt = sineexpand(x -> phip(Q, solt.z, solt.zdot, x), N, -L, +L)
+            phipt = [sineeval(cphipt, x) for x in xs]
+            phit = phift + (phipt - phi0)
+            for (i, x) in enumerate(xs)
+                phi[i, j] = phit[i]
+            end
         end
-    end
-    climit = max(-minimum(phi), +maximum(phi))
-    hm = heatmap!(ax, xs, ts, phi; colormap=:plasma, colorrange=(-climit, +climit))
-    Colorbar(fig[1, 2], hm)
-    display(fig)
+        climit = max(-minimum(phi), +maximum(phi))
+        hm = heatmap!(ax, xs, ts, phi; colormap=:plasma, colorrange=(-climit, +climit))
+        Colorbar(fig[1, 2], hm)
+        display(fig)
 
-    fig = Figure(; size=(800, 500))
-    Nplot = 800
-    xs = LinRange(-L, +L, Nplot)
-    ts = range(t0, t1; length=500)
-    ax = Axis(fig[1, 1]; title=L"ϵ", xlabel=L"x", ylabel=L"t")
-    xlims!(ax, -L, +L)
-    ylims!(ax, t0, t1)
-    eps0 = energy(params, v2s(params, sol(t0), t0), temps)
-    eps = Array{Float64}(undef, Nplot, length(ts))
-    for (j, t) in enumerate(ts)
-        epst = energy(params, v2s(params, sol(t), t), temps)
-        for (i, x) in enumerate(xs)
-            eps[i, j] = epst(x) - eps0(x)
+        fig = Figure(; size=(800, 500))
+        Nplot = 800
+        xs = LinRange(-L, +L, Nplot)
+        ts = range(t0, t1; length=500)
+        ax = Axis(fig[1, 1]; title=L"ϵ", xlabel=L"x", ylabel=L"t")
+        xlims!(ax, -L, +L)
+        ylims!(ax, t0, t1)
+        eps0 = energy(params, v2s(params, sol(t0), t0), temps)
+        eps = Array{Float64}(undef, Nplot, length(ts))
+        for (j, t) in enumerate(ts)
+            epst = energy(params, v2s(params, sol(t), t), temps)
+            for (i, x) in enumerate(xs)
+                eps[i, j] = epst(x) - eps0(x)
+            end
         end
+        hm = heatmap!(ax, xs, ts, eps; colormap=:plasma)
+        Colorbar(fig[1, 2], hm)
+        display(fig)
+
+        # fig = Figure(; size=(800, 500))
+        # Nplot = 800
+        # xs = LinRange(-L, +L, Nplot)
+        # ax = Axis(fig[1, 1]; title=L"ϕ", xlabel=L"x", ylabel=L"ϕ")
+        # xlims!(ax, -L, +L)
+        # # ylims!(ax, t0, t1)
+        # for t in range(t0, t1; length=5)
+        #     solt = v2s(params, sol(t), t)
+        #     z = solt.z
+        #     zdot = solt.zdot
+        #     phi = [sineeval(solt.phif, x) + phip(Q, z, zdot, x) for x in xs]
+        #     lines!(ax, xs, phi)
+        # end
+        # display(fig)
+
     end
-    hm = heatmap!(ax, xs, ts, eps; colormap=:plasma)
-    Colorbar(fig[1, 2], hm)
-    display(fig)
-
-    # fig = Figure(; size=(800, 500))
-    # Nplot = 800
-    # xs = LinRange(-L, +L, Nplot)
-    # ax = Axis(fig[1, 1]; title=L"ϕ", xlabel=L"x", ylabel=L"ϕ")
-    # xlims!(ax, -L, +L)
-    # # ylims!(ax, t0, t1)
-    # for t in range(t0, t1; length=5)
-    #     solt = v2s(params, sol(t), t)
-    #     z = solt.z
-    #     zdot = solt.zdot
-    #     phi = [sineeval(solt.phif, x) + phip(Q, z, zdot, x) for x in xs]
-    #     lines!(ax, xs, phi)
-    # end
-    # display(fig)
-
-end
 
     nothing
 end
